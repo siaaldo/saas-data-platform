@@ -1,0 +1,380 @@
+version: 2
+
+models:
+  # -------------------- Silver --------------------
+  - name: silver_organizations
+    description: "Deduplicated, typed organizations from bronze snapshots."
+    columns:
+      - name: id
+        tests:
+          - unique
+          - not_null
+      - name: name
+        tests:
+          - not_null
+      - name: plan_tier
+        tests:
+          - not_null
+          - accepted_values:
+              values: ['starter', 'growth', 'business', 'enterprise']
+      - name: seats
+        tests:
+          - not_null
+          - non_negative
+
+  - name: silver_users
+    description: "Deduplicated, typed users with UTC timestamps."
+    columns:
+      - name: id
+        tests:
+          - unique
+          - not_null
+      - name: organization_id
+        tests:
+          - not_null
+          - relationships:
+              to: ref('silver_organizations')
+              field: id
+      - name: email
+        tests:
+          - unique
+          - not_null
+      - name: role
+        tests:
+          - accepted_values:
+              values: ['owner', 'admin', 'member', 'viewer']
+      - name: status
+        tests:
+          - accepted_values:
+              values: ['active', 'invited', 'disabled']
+
+  - name: silver_subscriptions
+    description: "Deduplicated subscriptions with decimal MRR and UTC timestamps."
+    columns:
+      - name: id
+        tests:
+          - unique
+          - not_null
+      - name: organization_id
+        tests:
+          - not_null
+          - relationships:
+              to: ref('silver_organizations')
+              field: id
+      - name: plan_tier
+        tests:
+          - accepted_values:
+              values: ['starter', 'growth', 'business', 'enterprise']
+      - name: status
+        tests:
+          - accepted_values:
+              values: ['trialing', 'active', 'past_due', 'canceled']
+      - name: mrr
+        tests:
+          - non_negative
+      - name: seats
+        tests:
+          - non_negative
+
+  - name: silver_invoices
+    description: "Deduplicated invoices linked to subscriptions."
+    columns:
+      - name: id
+        tests:
+          - unique
+          - not_null
+      - name: organization_id
+        tests:
+          - not_null
+          - relationships:
+              to: ref('silver_organizations')
+              field: id
+      - name: subscription_id
+        tests:
+          - not_null
+          - relationships:
+              to: ref('silver_subscriptions')
+              field: id
+      - name: number
+        tests:
+          - unique
+          - not_null
+      - name: amount
+        tests:
+          - non_negative
+      - name: currency
+        tests:
+          - accepted_values:
+              values: ['USD', 'EUR', 'GBP']
+      - name: status
+        tests:
+          - accepted_values:
+              values: ['open', 'paid', 'overdue', 'void']
+
+  - name: silver_usage_events
+    description: "Deduplicated product usage events."
+    columns:
+      - name: id
+        tests:
+          - unique
+          - not_null
+      - name: organization_id
+        tests:
+          - not_null
+          - relationships:
+              to: ref('silver_organizations')
+              field: id
+      - name: user_id
+        tests:
+          - not_null
+          - relationships:
+              to: ref('silver_users')
+              field: id
+      - name: feature
+        tests:
+          - not_null
+          - accepted_values:
+              values:
+                - dashboard
+                - reports
+                - api
+                - integrations
+                - alerts
+                - collaboration
+      - name: occurred_at
+        tests:
+          - not_null
+
+  - name: silver_support_tickets
+    description: "Deduplicated support tickets."
+    columns:
+      - name: id
+        tests:
+          - unique
+          - not_null
+      - name: organization_id
+        tests:
+          - not_null
+          - relationships:
+              to: ref('silver_organizations')
+              field: id
+      - name: user_id
+        tests:
+          - relationships:
+              to: ref('silver_users')
+              field: id
+              config:
+                where: "user_id is not null"
+      - name: priority
+        tests:
+          - accepted_values:
+              values: ['low', 'medium', 'high', 'urgent']
+      - name: status
+        tests:
+          - accepted_values:
+              values: ['open', 'pending', 'resolved', 'closed']
+      - name: channel
+        tests:
+          - accepted_values:
+              values: ['email', 'chat', 'phone']
+      - name: satisfaction_score
+        tests:
+          - in_range:
+              min_value: 1
+              max_value: 5
+
+  # -------------------- Gold dimensions --------------------
+  - name: dim_date
+    description: "Continuous daily calendar covering the data window."
+    columns:
+      - name: date
+        tests:
+          - unique
+          - not_null
+      - name: year
+        tests:
+          - not_null
+      - name: quarter
+        tests:
+          - not_null
+
+  - name: dim_organization
+    description: "Organization dimension."
+    columns:
+      - name: organization_id
+        tests:
+          - unique
+          - not_null
+      - name: name
+        tests:
+          - not_null
+      - name: plan_tier
+        tests:
+          - not_null
+          - accepted_values:
+              values: ['starter', 'growth', 'business', 'enterprise']
+      - name: seats
+        tests:
+          - non_negative
+
+  - name: dim_user
+    description: "User dimension."
+    columns:
+      - name: user_id
+        tests:
+          - unique
+          - not_null
+      - name: organization_id
+        tests:
+          - not_null
+          - relationships:
+              to: ref('dim_organization')
+              field: organization_id
+      - name: role
+        tests:
+          - accepted_values:
+              values: ['owner', 'admin', 'member', 'viewer']
+      - name: status
+        tests:
+          - accepted_values:
+              values: ['active', 'invited', 'disabled']
+
+  # -------------------- Gold facts --------------------
+  - name: fact_mrr_daily
+    description: "Daily MRR snapshot per organization from active subscriptions."
+    columns:
+      - name: organization_id
+        tests:
+          - not_null
+          - relationships:
+              to: ref('dim_organization')
+              field: organization_id
+      - name: date
+        tests:
+          - not_null
+          - relationships:
+              to: ref('dim_date')
+              field: date
+      - name: mrr
+        tests:
+          - not_null
+          - non_negative
+      - name: plan_tier
+        tests:
+          - accepted_values:
+              values: ['starter', 'growth', 'business', 'enterprise']
+      - name: seats
+        tests:
+          - non_negative
+    tests:
+      - unique_combination_of_columns:
+          columns: ['organization_id', 'date']
+
+  - name: fact_usage_daily
+    description: "Incremental daily usage aggregates by organization and feature."
+    columns:
+      - name: organization_id
+        tests:
+          - not_null
+          - relationships:
+              to: ref('dim_organization')
+              field: organization_id
+      - name: feature
+        tests:
+          - not_null
+          - accepted_values:
+              values:
+                - dashboard
+                - reports
+                - api
+                - integrations
+                - alerts
+                - collaboration
+      - name: date
+        tests:
+          - not_null
+          - relationships:
+              to: ref('dim_date')
+              field: date
+      - name: event_count
+        tests:
+          - non_negative
+      - name: distinct_users
+        tests:
+          - non_negative
+    tests:
+      - unique_combination_of_columns:
+          columns: ['organization_id', 'feature', 'date']
+
+  - name: fact_invoices
+    description: "Invoice fact table."
+    columns:
+      - name: invoice_id
+        tests:
+          - unique
+          - not_null
+      - name: organization_id
+        tests:
+          - not_null
+          - relationships:
+              to: ref('dim_organization')
+              field: organization_id
+      - name: subscription_id
+        tests:
+          - not_null
+          - relationships:
+              to: ref('silver_subscriptions')
+              field: id
+      - name: number
+        tests:
+          - unique
+          - not_null
+      - name: amount
+        tests:
+          - non_negative
+      - name: status
+        tests:
+          - accepted_values:
+              values: ['open', 'paid', 'overdue', 'void']
+      - name: currency
+        tests:
+          - accepted_values:
+              values: ['USD', 'EUR', 'GBP']
+
+  - name: fact_support
+    description: "Support ticket fact table with response/resolution durations."
+    columns:
+      - name: ticket_id
+        tests:
+          - unique
+          - not_null
+      - name: organization_id
+        tests:
+          - not_null
+          - relationships:
+              to: ref('dim_organization')
+              field: organization_id
+      - name: user_id
+        tests:
+          - relationships:
+              to: ref('dim_user')
+              field: user_id
+              config:
+                where: "user_id is not null"
+      - name: priority
+        tests:
+          - accepted_values:
+              values: ['low', 'medium', 'high', 'urgent']
+      - name: status
+        tests:
+          - accepted_values:
+              values: ['open', 'pending', 'resolved', 'closed']
+      - name: channel
+        tests:
+          - accepted_values:
+              values: ['email', 'chat', 'phone']
+      - name: satisfaction_score
+        tests:
+          - in_range:
+              min_value: 1
+              max_value: 5

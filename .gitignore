@@ -1,0 +1,26 @@
+# Local delivery pipeline configuration and run artifacts
+.opencode/
+opencode.jsonc
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+
+# Local test data / duckdb outputs
+data/
+*.duckdb
+*.duckdb.wal
+.dagster-test/
+
+# dbt artifacts
+dbt/target/
+dbt/logs/
+dbt/dbt_packages/
+dbt/.user.yml
+logs/
+target/
+
+# Local env
+.env

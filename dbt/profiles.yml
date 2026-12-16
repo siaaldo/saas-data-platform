@@ -1,0 +1,22 @@
+saas_platform:
+  target: duckdb
+  outputs:
+    duckdb:
+      type: duckdb
+      path: ":memory:"
+      extensions:
+        - httpfs
+        - postgres
+      settings:
+        TimeZone: UTC
+        s3_endpoint: "{{ env_var('MINIO_ENDPOINT', 'minio:9000') }}"
+        s3_access_key_id: "{{ env_var('MINIO_ACCESS_KEY', 'minioadmin') }}"
+        s3_secret_access_key: "{{ env_var('MINIO_SECRET_KEY', 'minioadmin') }}"
+        s3_use_ssl: false
+        s3_url_style: path
+        s3_region: us-east-1
+    test:
+      type: duckdb
+      path: "{{ env_var('DBT_TEST_DB', '../data/test/saas_test.duckdb') }}"
+      settings:
+        TimeZone: UTC

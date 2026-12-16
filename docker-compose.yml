@@ -1,0 +1,144 @@
+services:
+  source-db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: ${SOURCE_DB_USER:-saas}
+      POSTGRES_PASSWORD: ${SOURCE_DB_PASSWORD:-saas_password}
+      POSTGRES_DB: ${SOURCE_DB_NAME:-saas_source}
+    ports:
+      - "5433:5432"
+    volumes:
+      - source_db_data:/var/lib/postgresql/data
+    mem_limit: 512m
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${SOURCE_DB_USER:-saas} -d ${SOURCE_DB_NAME:-saas_source}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+
+  warehouse-db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: ${WAREHOUSE_DB_USER:-saas}
+      POSTGRES_PASSWORD: ${WAREHOUSE_DB_PASSWORD:-saas_password}
+      POSTGRES_DB: ${WAREHOUSE_DB_NAME:-saas_warehouse}
+    ports:
+      - "5434:5432"
+    volumes:
+      - warehouse_db_data:/var/lib/postgresql/data
+    mem_limit: 512m
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${WAREHOUSE_DB_USER:-saas} -d ${WAREHOUSE_DB_NAME:-saas_warehouse}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+
+  minio:
+    image: pgsty/silo:RELEASE.2026-12-16T00-00-00Z
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:-minioadmin}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-minioadmin}
+    ports:
+      - "9000:9000"
+      - "9001:9001"
+    volumes:
+      - minio_data:/data
+    mem_limit: 1g
+    healthcheck:
+      test: ["CMD", "silo", "healthcheck", "ready"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+    restart: unless-stopped
+
+  minio-init:
+    image: pgsty/silo:RELEASE.2026-12-16T00-00-00Z
+    depends_on:
+      minio:
+        condition: service_healthy
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:-minioadmin}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-minioadmin}
+      MINIO_BUCKET: ${MINIO_BUCKET:-lake}
+    entrypoint: >
+      /bin/sh -c "
+      mcli alias set local http://minio:9000 $$MINIO_ROOT_USER $$MINIO_ROOT_PASSWORD &&
+      mcli mb --ignore-existing local/$$MINIO_BUCKET &&
+      exit 0
+      "
+    restart: "no"
+
+  dagster:
+    build:
+      context: .
+      dockerfile: docker/dagster/Dockerfile
+    depends_on:
+      source-db:
+        condition: service_healthy
+      warehouse-db:
+        condition: service_healthy
+      minio-init:
+        condition: service_completed_successfully
+    environment:
+      DAGSTER_HOME: /opt/dagster/dagster_home
+      ENV: prod
+      SOURCE_DB_HOST: source-db
+      SOURCE_DB_PORT: 5432
+      SOURCE_DB_NAME: ${SOURCE_DB_NAME:-saas_source}
+      SOURCE_DB_USER: ${SOURCE_DB_USER:-saas}
+      SOURCE_DB_PASSWORD: ${SOURCE_DB_PASSWORD:-saas_password}
+      WAREHOUSE_DB_HOST: warehouse-db
+      WAREHOUSE_DB_PORT: 5432
+      WAREHOUSE_DB_NAME: ${WAREHOUSE_DB_NAME:-saas_warehouse}
+      WAREHOUSE_DB_USER: ${WAREHOUSE_DB_USER:-saas}
+      WAREHOUSE_DB_PASSWORD: ${WAREHOUSE_DB_PASSWORD:-saas_password}
+      MINIO_ENDPOINT: minio:9000
+      MINIO_ACCESS_KEY: ${MINIO_ACCESS_KEY:-minioadmin}
+      MINIO_SECRET_KEY: ${MINIO_SECRET_KEY:-minioadmin}
+      MINIO_BUCKET: ${MINIO_BUCKET:-lake}
+      METABASE_URL: http://metabase:3000
+      METABASE_ADMIN_EMAIL: ${METABASE_ADMIN_EMAIL:-admin@local.test}
+      METABASE_ADMIN_PASSWORD: ${METABASE_ADMIN_PASSWORD:-local_admin_password123}
+      LOAD_DATE: ${LOAD_DATE:-2026-12-15}
+      SEED: ${SEED:-42}
+      NUM_ORGS: ${NUM_ORGS:-300}
+    ports:
+      - "3000:3000"
+    volumes:
+      - dagster_home:/opt/dagster/dagster_home
+    mem_limit: 2g
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:3000/server_info', timeout=3)"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 30s
+    restart: unless-stopped
+
+  metabase:
+    image: metabase/metabase:latest
+    depends_on:
+      warehouse-db:
+        condition: service_healthy
+    environment:
+      MB_ADMIN_EMAIL: ${METABASE_ADMIN_EMAIL:-admin@local.test}
+      MB_ADMIN_PASSWORD: ${METABASE_ADMIN_PASSWORD:-local_admin_password123}
+    ports:
+      - "3001:3000"
+    mem_limit: 2g
+    healthcheck:
+      test: ["CMD-SHELL", "curl -f http://localhost:3000/api/health || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 24
+      start_period: 40s
+    restart: unless-stopped
+
+volumes:
+  source_db_data:
+  warehouse_db_data:
+  minio_data:
+  dagster_home:
